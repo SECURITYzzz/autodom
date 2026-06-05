@@ -1,0 +1,78 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: autodom_db
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-autodom}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-autodom}
+      POSTGRES_DB: ${POSTGRES_DB:-autodom}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-autodom}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: autodom_redis
+    restart: always
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  migrate:
+    build: .
+    container_name: autodom_migrate
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+    command: alembic upgrade head
+
+  api:
+    build: .
+    container_name: autodom_api
+    restart: always
+    env_file: .env
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    command: uvicorn api.main:app --host 0.0.0.0 --port 8000
+
+  worker:
+    build: .
+    container_name: autodom_worker
+    restart: always
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    command: arq workers.main.WorkerSettings
+
+  bot:
+    build: .
+    container_name: autodom_bot
+    restart: always
+    env_file: .env
+    depends_on:
+      api:
+        condition: service_started
+    command: python -m bot.main
+
+volumes:
+  postgres_data:
